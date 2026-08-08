@@ -1,0 +1,2 @@
+com.veloxdiag.starter.config.TelemetryConfig
+com.veloxdiag.starter.config.HibernateQueryCountConfig
