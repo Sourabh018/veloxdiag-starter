@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.web.client.RestTemplate;
 
+import com.veloxdiag.starter.model.JvmMetricsRequest;
 import com.veloxdiag.starter.model.SlowQueryPlanRequest;
 import com.veloxdiag.starter.model.Telemetry;
 import com.veloxdiag.starter.properties.VeloxDiagProperties;
@@ -113,6 +114,54 @@ public class TelemetryClient {
                     }
                 } else {
                     System.out.println("Slow query plan giving up after " + MAX_ATTEMPTS + " attempts.");
+                }
+            }
+        }
+    }
+
+    /**
+     * Sends one periodic JVM/GC report (see JvmMetricsCollector — fires on a
+     * fixed timer, not per-request). Same retry/timeout/async pattern as the
+     * other two send methods, kept separate for the same reason
+     * sendSlowQueryPlan is separate from sendTelemetry: each payload type
+     * can diverge later without entangling the others.
+     */
+    @Async("telemetryTaskExecutor")
+    public void sendJvmMetrics(JvmMetricsRequest metrics) {
+
+        HttpHeaders headers = new HttpHeaders();
+        if (properties.getApiKey() != null && !properties.getApiKey().isBlank()) {
+            headers.set("X-API-KEY", properties.getApiKey());
+        }
+
+        HttpEntity<JvmMetricsRequest> requestEntity = new HttpEntity<>(metrics, headers);
+
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+
+            try {
+
+                ResponseEntity<Object> response =
+                        restTemplate.postForEntity(
+                                properties.getServerUrl() + "/api/jvm-metrics",
+                                requestEntity,
+                                Object.class);
+
+                System.out.println("JVM metrics sent : " + response.getStatusCode());
+                return;
+
+            } catch (Exception e) {
+
+                System.out.println("JVM metrics attempt " + attempt + " failed : " + e.getMessage());
+
+                if (attempt < MAX_ATTEMPTS) {
+                    try {
+                        Thread.sleep(RETRY_DELAY_MS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                } else {
+                    System.out.println("JVM metrics giving up after " + MAX_ATTEMPTS + " attempts.");
                 }
             }
         }

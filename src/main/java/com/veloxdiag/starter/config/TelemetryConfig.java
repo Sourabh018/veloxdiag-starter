@@ -7,6 +7,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import javax.sql.DataSource;
@@ -14,11 +15,13 @@ import javax.sql.DataSource;
 import com.veloxdiag.starter.client.TelemetryClient;
 import com.veloxdiag.starter.filter.TelemetryFilter;
 import com.veloxdiag.starter.properties.VeloxDiagProperties;
+import com.veloxdiag.starter.query.JvmMetricsCollector;
 import com.veloxdiag.starter.query.SlowQueryExplainCapture;
 
 @Configuration
 @EnableConfigurationProperties(VeloxDiagProperties.class)
 @EnableAsync
+@EnableScheduling
 public class TelemetryConfig {
 
     @Bean
@@ -69,5 +72,14 @@ public class TelemetryConfig {
         executor.setThreadNamePrefix("veloxdiag-telemetry-");
         executor.initialize();
         return executor;
+    }
+
+    // @EnableScheduling above drives this bean's @Scheduled method
+    // (JvmMetricsCollector.reportSafely). A consuming app that already has
+    // its own @EnableScheduling elsewhere is unaffected — Spring treats
+    // repeated @EnableScheduling as idempotent, not a conflict.
+    @Bean
+    public JvmMetricsCollector jvmMetricsCollector(TelemetryClient telemetryClient, VeloxDiagProperties properties) {
+        return new JvmMetricsCollector(telemetryClient, properties);
     }
 }
