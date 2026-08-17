@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.web.client.RestTemplate;
 
+import com.veloxdiag.starter.model.ConnectionPoolMetricsRequest;
 import com.veloxdiag.starter.model.JvmMetricsRequest;
 import com.veloxdiag.starter.model.SlowQueryPlanRequest;
 import com.veloxdiag.starter.model.Telemetry;
@@ -71,13 +72,6 @@ public class TelemetryClient {
         }
     }
 
-    /**
-     * Sends one captured EXPLAIN plan for a slow request's SELECT statement.
-     * Same retry/timeout/async pattern as sendTelemetry — kept as a separate
-     * method (not a shared generic helper) so each payload type's behavior can
-     * diverge later without entangling the two, e.g. if slow-query-plan sending
-     * ever needs different retry counts since it's a much rarer, heavier payload.
-     */
     @Async("telemetryTaskExecutor")
     public void sendSlowQueryPlan(SlowQueryPlanRequest plan) {
 
@@ -119,13 +113,6 @@ public class TelemetryClient {
         }
     }
 
-    /**
-     * Sends one periodic JVM/GC report (see JvmMetricsCollector — fires on a
-     * fixed timer, not per-request). Same retry/timeout/async pattern as the
-     * other two send methods, kept separate for the same reason
-     * sendSlowQueryPlan is separate from sendTelemetry: each payload type
-     * can diverge later without entangling the others.
-     */
     @Async("telemetryTaskExecutor")
     public void sendJvmMetrics(JvmMetricsRequest metrics) {
 
@@ -162,6 +149,47 @@ public class TelemetryClient {
                     }
                 } else {
                     System.out.println("JVM metrics giving up after " + MAX_ATTEMPTS + " attempts.");
+                }
+            }
+        }
+    }
+
+    @Async("telemetryTaskExecutor")
+    public void sendConnectionPoolMetrics(ConnectionPoolMetricsRequest metrics) {
+
+        HttpHeaders headers = new HttpHeaders();
+        if (properties.getApiKey() != null && !properties.getApiKey().isBlank()) {
+            headers.set("X-API-KEY", properties.getApiKey());
+        }
+
+        HttpEntity<ConnectionPoolMetricsRequest> requestEntity = new HttpEntity<>(metrics, headers);
+
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+
+            try {
+
+                ResponseEntity<Object> response =
+                        restTemplate.postForEntity(
+                                properties.getServerUrl() + "/api/connection-pool-metrics",
+                                requestEntity,
+                                Object.class);
+
+                System.out.println("Connection pool metrics sent : " + response.getStatusCode());
+                return;
+
+            } catch (Exception e) {
+
+                System.out.println("Connection pool metrics attempt " + attempt + " failed : " + e.getMessage());
+
+                if (attempt < MAX_ATTEMPTS) {
+                    try {
+                        Thread.sleep(RETRY_DELAY_MS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                } else {
+                    System.out.println("Connection pool metrics giving up after " + MAX_ATTEMPTS + " attempts.");
                 }
             }
         }

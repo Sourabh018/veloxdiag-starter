@@ -15,8 +15,12 @@ import javax.sql.DataSource;
 import com.veloxdiag.starter.client.TelemetryClient;
 import com.veloxdiag.starter.filter.TelemetryFilter;
 import com.veloxdiag.starter.properties.VeloxDiagProperties;
+import com.veloxdiag.starter.query.ConnectionPoolMetricsCollector;
 import com.veloxdiag.starter.query.JvmMetricsCollector;
 import com.veloxdiag.starter.query.SlowQueryExplainCapture;
+import com.zaxxer.hikari.HikariDataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Configuration
 @EnableConfigurationProperties(VeloxDiagProperties.class)
@@ -24,17 +28,13 @@ import com.veloxdiag.starter.query.SlowQueryExplainCapture;
 @EnableScheduling
 public class TelemetryConfig {
 
+    private static final Logger logger = LoggerFactory.getLogger(TelemetryConfig.class);
+
     @Bean
     public TelemetryClient telemetryClient(VeloxDiagProperties properties) {
         return new TelemetryClient(properties);
     }
 
-    // DataSource here is the consuming app's (CET_CELL's) own primary
-    // DataSource bean, autowired by Spring Boot's autoconfiguration -- this
-    // is the same connection pool CET_CELL's Hibernate/JPA already uses, not
-    // a new one VeloxDiag creates. If the consuming app has no DataSource
-    // (e.g. no DB at all), Spring will fail to wire this bean; that's
-    // acceptable since EXPLAIN capture is meaningless without a database.
     @Bean
     public SlowQueryExplainCapture slowQueryExplainCapture(
             DataSource dataSource,
@@ -74,12 +74,20 @@ public class TelemetryConfig {
         return executor;
     }
 
-    // @EnableScheduling above drives this bean's @Scheduled method
-    // (JvmMetricsCollector.reportSafely). A consuming app that already has
-    // its own @EnableScheduling elsewhere is unaffected — Spring treats
-    // repeated @EnableScheduling as idempotent, not a conflict.
     @Bean
     public JvmMetricsCollector jvmMetricsCollector(TelemetryClient telemetryClient, VeloxDiagProperties properties) {
         return new JvmMetricsCollector(telemetryClient, properties);
+    }
+
+    @Bean
+    public ConnectionPoolMetricsCollector connectionPoolMetricsCollector(
+            DataSource dataSource, TelemetryClient telemetryClient, VeloxDiagProperties properties) {
+
+        if (!(dataSource instanceof HikariDataSource)) {
+            logger.info("[VeloxDiag] DataSource is not a HikariDataSource ({}) — connection pool " +
+                    "monitoring disabled for this app.", dataSource.getClass().getName());
+            return null;
+        }
+        return new ConnectionPoolMetricsCollector(dataSource, telemetryClient, properties);
     }
 }
